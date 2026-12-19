@@ -1,8 +1,7 @@
 name: Build Buddy APK
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
+  workflow_dispatch:
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,32 +14,29 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Create Android project
-        run: flutter create --platforms=android --org com.buddy --project-name buddy_app app
-      - name: Add Buddy code
+      - name: Create android project
         run: |
-          cp pubspec.yaml app/pubspec.yaml
-          rm -rf app/lib app/test
-          cp -r lib app/lib
-      - name: Patch Android manifest
+          mkdir tmp_app
+          cd tmp_app
+          flutter create . --platforms=android --project-name buddy_app --org com.richard
+          cd ..
+          cp -r tmp_app/android ./android
+      - name: Patch manifest and sdk
         run: |
           python3 - <<'EOF'
-          p = 'app/android/app/src/main/AndroidManifest.xml'
-          s = open(p).read()
-          perms = '<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>\n<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n'
-          svc = '<service android:name="flutter.overlay.window.flutter_overlay_window.OverlayService" android:exported="false" android:foregroundServiceType="specialUse"/>\n'
-          s = s.replace('<application', perms + '<application', 1)
-          s = s.replace('</application>', svc + '</application>', 1)
-          s = s.replace('android:label="buddy_app"', 'android:label="Buddy"')
-          open(p, 'w').write(s)
+          p='android/app/src/main/AndroidManifest.xml'
+          s=open(p).read()
+          perms='<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>\n<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>\n'
+          s=s.replace('<application',perms+'<application',1)
+          svc='<service android:name="flutter.overlay.window.flutter_overlay_window.OverlayService" android:exported="false" />\n'
+          s=s.replace('</application>',svc+'</application>',1)
+          open(p,'w').write(s)
           EOF
-      - name: Build APK
-        working-directory: app
-        run: |
-          flutter pub get
-          sed -i -E 's/(compileSdk(Version)?[ =]+)[0-9]+/\1 34/' $HOME/.pub-cache/hosted/pub.dev/*/android/build.gradle
-          flutter build apk --release
+          sed -i 's/minSdk = .*/minSdk = 23/' android/app/build.gradle.kts || true
+          sed -i 's/minSdkVersion .*/minSdkVersion 23/' android/app/build.gradle || true
+      - run: flutter pub get
+      - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: buddy-apk
-          path: app/build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/app-release.apk
