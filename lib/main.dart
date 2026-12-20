@@ -79,7 +79,7 @@ class _BuddyState extends State<Buddy> {
       y = sh - 420;
       await FlutterOverlayWindow.moveOverlay(OverlayPosition(x, y));
     });
-    t = Timer.periodic(const Duration(milliseconds: 350), (_) {
+    t = Timer.periodic(const Duration(milliseconds: 300), (_) {
       if (DateTime.now().isAfter(pausedUntil)) {
         setState(() => step = !step);
       }
@@ -124,9 +124,15 @@ class _BuddyState extends State<Buddy> {
       child: Material(
         color: Colors.transparent,
         child: Center(
-          child: Transform.scale(
-            scaleX: dir,
-            child: Image.asset(step ? 'walk.png' : 'stand.png', fit: BoxFit.contain),
+          child: Transform.translate(
+            offset: Offset(0, step ? -8 : 0),
+            child: Transform.rotate(
+              angle: step ? 0.04 : -0.04,
+              child: Transform.scale(
+                scaleX: dir,
+                child: Image.asset(step ? 'walk.png' : 'stand.png', fit: BoxFit.contain),
+              ),
+            ),
           ),
         ),
       ),
