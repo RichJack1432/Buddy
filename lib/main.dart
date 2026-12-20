@@ -22,24 +22,27 @@ class Launcher extends StatelessWidget {
           children: [
             ElevatedButton(
               onPressed: () async {
+                final size = MediaQuery.of(context).size;
                 final ok = await FlutterOverlayWindow.isPermissionGranted();
                 if (!ok) {
                   await FlutterOverlayWindow.requestPermission();
                   return;
                 }
                 await FlutterOverlayWindow.showOverlay(
-                  height: 400,
-                  width: 300,
+                  height: 300,
+                  width: 150,
                   enableDrag: true,
                   alignment: OverlayAlignment.centerLeft,
                 );
+                await Future.delayed(const Duration(milliseconds: 1000));
+                await FlutterOverlayWindow.shareData('${size.width},${size.height}');
               },
-              child: const Text('Start buddy'),
+              child: const Text('Start Kuro'),
             ),
             const SizedBox(height: 16),
             ElevatedButton(
               onPressed: () => FlutterOverlayWindow.closeOverlay(),
-              child: const Text('Stop buddy'),
+              child: const Text('Stop Kuro'),
             ),
           ],
         ),
@@ -56,25 +59,76 @@ class Buddy extends StatefulWidget {
 
 class _BuddyState extends State<Buddy> {
   bool step = false;
+  double dir = 1;
+  double x = 0;
+  double y = 0;
+  double sw = 0;
+  DateTime pausedUntil = DateTime.now();
   Timer? t;
+  Timer? w;
+  StreamSubscription? sub;
+
   @override
   void initState() {
     super.initState();
-    t = Timer.periodic(const Duration(milliseconds: 400), (_) {
-      setState(() => step = !step);
+    sub = FlutterOverlayWindow.overlayListener.listen((d) async {
+      final p = d.toString().split(',');
+      sw = double.parse(p[0]);
+      final sh = double.parse(p[1]);
+      x = 0;
+      y = sh - 420;
+      await FlutterOverlayWindow.moveOverlay(OverlayPosition(x, y));
+    });
+    t = Timer.periodic(const Duration(milliseconds: 350), (_) {
+      if (DateTime.now().isAfter(pausedUntil)) {
+        setState(() => step = !step);
+      }
+    });
+    w = Timer.periodic(const Duration(milliseconds: 60), (_) async {
+      if (sw == 0) return;
+      if (DateTime.now().isBefore(pausedUntil)) return;
+      x += 4 * dir;
+      if (x > sw - 150) {
+        x = sw - 150;
+        dir = -1;
+      }
+      if (x < 0) {
+        x = 0;
+        dir = 1;
+      }
+      setState(() {});
+      await FlutterOverlayWindow.moveOverlay(OverlayPosition(x, y));
     });
   }
+
   @override
   void dispose() {
     t?.cancel();
+    w?.cancel();
+    sub?.cancel();
     super.dispose();
   }
+
+  Future<void> grabbed() async {
+    pausedUntil = DateTime.now().add(const Duration(seconds: 4));
+    await Future.delayed(const Duration(seconds: 4));
+    final pos = await FlutterOverlayWindow.getOverlayPosition();
+    x = pos.x;
+    y = pos.y;
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: Center(
-        child: Image.asset(step ? 'walk.png' : 'stand.png', fit: BoxFit.contain),
+    return Listener(
+      onPointerDown: (_) => grabbed(),
+      child: Material(
+        color: Colors.transparent,
+        child: Center(
+          child: Transform.scale(
+            scaleX: dir,
+            child: Image.asset(step ? 'walk.png' : 'stand.png', fit: BoxFit.contain),
+          ),
+        ),
       ),
     );
   }
