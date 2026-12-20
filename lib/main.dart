@@ -130,7 +130,7 @@ class _BuddyState extends State<Buddy> {
               angle: step ? 0.04 : -0.04,
               child: Transform.scale(
                 scaleX: dir,
-                child: Image.asset(step ? 'walk.png' : 'stand.png', fit: BoxFit.contain),
+                child: Image.asset('walk.png', fit: BoxFit.contain),
               ),
             ),
           ),
