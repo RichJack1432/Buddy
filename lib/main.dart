@@ -58,7 +58,7 @@ class Buddy extends StatefulWidget {
 }
 
 class _BuddyState extends State<Buddy> {
-  bool step = false;
+  int frame = 0;
   double dir = 1;
   double x = 0;
   double y = 0;
@@ -79,9 +79,9 @@ class _BuddyState extends State<Buddy> {
       y = sh - 420;
       await FlutterOverlayWindow.moveOverlay(OverlayPosition(x, y));
     });
-    t = Timer.periodic(const Duration(milliseconds: 300), (_) {
+    t = Timer.periodic(const Duration(milliseconds: 280), (_) {
       if (DateTime.now().isAfter(pausedUntil)) {
-        setState(() => step = !step);
+        setState(() => frame = (frame + 1) % 4);
       }
     });
     w = Timer.periodic(const Duration(milliseconds: 60), (_) async {
@@ -119,18 +119,20 @@ class _BuddyState extends State<Buddy> {
 
   @override
   Widget build(BuildContext context) {
+    final stepping = frame == 1 || frame == 3;
+    final mirror = frame == 3 ? -1.0 : 1.0;
     return Listener(
       onPointerDown: (_) => grabbed(),
       child: Material(
         color: Colors.transparent,
         child: Center(
           child: Transform.translate(
-            offset: Offset(0, step ? -8 : 0),
-            child: Transform.rotate(
-              angle: step ? 0.04 : -0.04,
-              child: Transform.scale(
-                scaleX: dir,
-                child: Image.asset('walk.png', fit: BoxFit.contain),
+            offset: Offset(0, stepping ? -6 : 0),
+            child: Transform.scale(
+              scaleX: dir * mirror,
+              child: Image.asset(
+                stepping ? 'walk.png' : 'stand.png',
+                fit: BoxFit.contain,
               ),
             ),
           ),
