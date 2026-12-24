@@ -126,6 +126,7 @@ class _BuddyState extends State<Buddy> {
               'kuro.webp',
               fit: BoxFit.contain,
               gaplessPlayback: true,
+              errorBuilder: (c, e, s) => Image.asset('stand.png', fit: BoxFit.contain),
             ),
           ),
         ),
