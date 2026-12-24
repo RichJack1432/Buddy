@@ -5,6 +5,13 @@ import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 // If Kuro walks backwards, change this to false.
 const bool faceRight = true;
 
+// Sprite sheet: 23 frames, 6 columns x 4 rows, each frame 196 x 520.
+const double tileW = 196;
+const double tileH = 520;
+const int cols = 6;
+const int rows = 4;
+const int totalFrames = 23;
+
 void main() {
   runApp(const MaterialApp(debugShowCheckedModeBanner: false, home: Launcher()));
 }
@@ -61,11 +68,13 @@ class Buddy extends StatefulWidget {
 }
 
 class _BuddyState extends State<Buddy> {
+  int frame = 0;
   double dir = 1;
   double x = 0;
   double y = 0;
   double sw = 0;
   DateTime pausedUntil = DateTime.now();
+  Timer? t;
   Timer? w;
   StreamSubscription? sub;
 
@@ -80,6 +89,9 @@ class _BuddyState extends State<Buddy> {
       y = sh - 420;
       await FlutterOverlayWindow.moveOverlay(OverlayPosition(x, y));
     });
+    t = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      setState(() => frame = (frame + 1) % totalFrames);
+    });
     w = Timer.periodic(const Duration(milliseconds: 60), (_) async {
       if (sw == 0) return;
       if (DateTime.now().isBefore(pausedUntil)) return;
@@ -92,13 +104,13 @@ class _BuddyState extends State<Buddy> {
         x = 0;
         dir = 1;
       }
-      setState(() {});
       await FlutterOverlayWindow.moveOverlay(OverlayPosition(x, y));
     });
   }
 
   @override
   void dispose() {
+    t?.cancel();
     w?.cancel();
     sub?.cancel();
     super.dispose();
@@ -112,6 +124,34 @@ class _BuddyState extends State<Buddy> {
     y = pos.y;
   }
 
+  Widget kuroFrame() {
+    final col = frame % cols;
+    final row = frame ~/ cols;
+    return SizedBox(
+      width: tileW,
+      height: tileH,
+      child: ClipRect(
+        child: OverflowBox(
+          alignment: Alignment.topLeft,
+          minWidth: tileW * cols,
+          maxWidth: tileW * cols,
+          minHeight: tileH * rows,
+          maxHeight: tileH * rows,
+          child: Transform.translate(
+            offset: Offset(-col * tileW, -row * tileH),
+            child: Image.asset(
+              'kuro_sheet.png',
+              width: tileW * cols,
+              height: tileH * rows,
+              fit: BoxFit.fill,
+              errorBuilder: (c, e, s) => Image.asset('stand.png', fit: BoxFit.contain),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final flip = faceRight ? dir : -dir;
@@ -122,12 +162,7 @@ class _BuddyState extends State<Buddy> {
         child: Center(
           child: Transform.scale(
             scaleX: flip,
-            child: Image.asset(
-              'kuro.webp',
-              fit: BoxFit.contain,
-              gaplessPlayback: true,
-              errorBuilder: (c, e, s) => Image.asset('stand.png', fit: BoxFit.contain),
-            ),
+            child: FittedBox(fit: BoxFit.contain, child: kuroFrame()),
           ),
         ),
       ),
