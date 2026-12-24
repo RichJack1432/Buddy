@@ -2,6 +2,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 
+// If Kuro walks backwards, change this to false.
+const bool faceRight = true;
+
 void main() {
   runApp(const MaterialApp(debugShowCheckedModeBanner: false, home: Launcher()));
 }
@@ -58,13 +61,11 @@ class Buddy extends StatefulWidget {
 }
 
 class _BuddyState extends State<Buddy> {
-  int frame = 0;
   double dir = 1;
   double x = 0;
   double y = 0;
   double sw = 0;
   DateTime pausedUntil = DateTime.now();
-  Timer? t;
   Timer? w;
   StreamSubscription? sub;
 
@@ -79,15 +80,10 @@ class _BuddyState extends State<Buddy> {
       y = sh - 420;
       await FlutterOverlayWindow.moveOverlay(OverlayPosition(x, y));
     });
-    t = Timer.periodic(const Duration(milliseconds: 280), (_) {
-      if (DateTime.now().isAfter(pausedUntil)) {
-        setState(() => frame = (frame + 1) % 4);
-      }
-    });
     w = Timer.periodic(const Duration(milliseconds: 60), (_) async {
       if (sw == 0) return;
       if (DateTime.now().isBefore(pausedUntil)) return;
-      x += 4 * dir;
+      x += 3 * dir;
       if (x > sw - 150) {
         x = sw - 150;
         dir = -1;
@@ -103,7 +99,6 @@ class _BuddyState extends State<Buddy> {
 
   @override
   void dispose() {
-    t?.cancel();
     w?.cancel();
     sub?.cancel();
     super.dispose();
@@ -119,21 +114,18 @@ class _BuddyState extends State<Buddy> {
 
   @override
   Widget build(BuildContext context) {
-    final stepping = frame == 1 || frame == 3;
-    final mirror = frame == 3 ? -1.0 : 1.0;
+    final flip = faceRight ? dir : -dir;
     return Listener(
       onPointerDown: (_) => grabbed(),
       child: Material(
         color: Colors.transparent,
         child: Center(
-          child: Transform.translate(
-            offset: Offset(0, stepping ? -6 : 0),
-            child: Transform.scale(
-              scaleX: dir * mirror,
-              child: Image.asset(
-                stepping ? 'walk.png' : 'stand.png',
-                fit: BoxFit.contain,
-              ),
+          child: Transform.scale(
+            scaleX: flip,
+            child: Image.asset(
+              'kuro.webp',
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
             ),
           ),
         ),
