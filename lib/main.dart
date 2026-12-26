@@ -27,8 +27,9 @@ const int idleFrame = 6;
 // How long each frame stays on screen (milliseconds).
 const List<int> frameMs = [185, 242, 251, 111, 265, 231, 187, 128, 195, 287, 177, 322, 203, 129, 218, 280, 143, 233, 244, 146, 111, 111];
 
-// Kuro's brain.
-const String model = 'gemini-flash-latest';
+// Kuro's brain. The lite model is fast. The other one is the backup.
+const String model = 'gemini-flash-lite-latest';
+const String fallbackModel = 'gemini-flash-latest';
 const String persona = 'You are Kuro, a small cartoon buddy in a black hoodie who lives on the phone screen of your owner. You have lightning powers and you come from New York. Reply in one or two short sentences, under 30 words, friendly with a little humor. Plain text only, no emojis, no markdown.';
 
 void main() {
@@ -348,7 +349,7 @@ class _BuddyState extends State<Buddy> {
       if (e is TimeoutException) msg = 'Gemini did not answer. ${await probe()}';
       if (msg.length > 110) msg = msg.substring(0, 110);
       if (mounted) setState(() => bubble = 'Oops: $msg');
-      await Future.delayed(const Duration(seconds: 6));
+      await Future.delayed(const Duration(seconds: 7));
     } finally {
       await collapse();
       talking = false;
@@ -387,13 +388,24 @@ class _BuddyState extends State<Buddy> {
     return text;
   }
 
+  // Used when Gemini does not answer: checks the internet and the key.
   Future<String> probe() async {
+    var out = '';
     try {
-      final r = await http.get(Uri.parse('https://www.google.com')).timeout(const Duration(seconds: 8));
-      return 'Internet works (${r.statusCode}), Gemini is slow.';
+      final r = await http.get(Uri.parse('https://www.google.com')).timeout(const Duration(seconds: 6));
+      out = 'Internet ${r.statusCode}. ';
     } catch (e) {
       return 'No internet from Kuro.';
     }
+    try {
+      final r = await http
+          .get(Uri.parse('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=$apiKey'))
+          .timeout(const Duration(seconds: 8));
+      out += 'Key check ${r.statusCode}.';
+    } catch (e) {
+      out += 'Gemini server not reachable.';
+    }
+    return out;
   }
 
   Future<String> askGemini(String text) async {
@@ -417,30 +429,33 @@ class _BuddyState extends State<Buddy> {
       },
       'contents': history,
     });
-    final uri = Uri.parse('https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey');
     try {
+      Object? lastErr;
       for (var i = 0; i < 3; i++) {
-        final r = await http
-            .post(uri, headers: {'Content-Type': 'application/json'}, body: body)
-            .timeout(const Duration(seconds: 30));
-        if (r.statusCode == 200) {
-          final j = jsonDecode(r.body);
-          final reply = (j['candidates'][0]['content']['parts'][0]['text'] as String).trim();
-          history.add({
-            'role': 'model',
-            'parts': [
-              {'text': reply}
-            ]
-          });
-          return reply;
+        final m = i.isEven ? model : fallbackModel;
+        final uri = Uri.parse('https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=$apiKey');
+        try {
+          final r = await http
+              .post(uri, headers: {'Content-Type': 'application/json'}, body: body)
+              .timeout(const Duration(seconds: 15));
+          if (r.statusCode == 200) {
+            final j = jsonDecode(r.body);
+            final reply = (j['candidates'][0]['content']['parts'][0]['text'] as String).trim();
+            history.add({
+              'role': 'model',
+              'parts': [
+                {'text': reply}
+              ]
+            });
+            return reply;
+          }
+          lastErr = 'Gemini error ${r.statusCode} ${r.body.substring(0, min(60, r.body.length))}';
+          if (r.statusCode != 503 && r.statusCode != 429 && r.statusCode != 404) throw lastErr;
+        } on TimeoutException catch (e) {
+          lastErr = e;
         }
-        if (r.statusCode == 503 || r.statusCode == 429) {
-          await Future.delayed(const Duration(seconds: 2));
-          continue;
-        }
-        throw 'Gemini error ${r.statusCode} ${r.body.substring(0, min(60, r.body.length))}';
       }
-      throw 'Gemini is busy, try again';
+      throw lastErr ?? 'Gemini is busy, try again';
     } catch (e) {
       if (history.isNotEmpty && history.last['role'] == 'user') history.removeLast();
       rethrow;
