@@ -567,6 +567,16 @@ class _BuddyState extends State<Buddy> {
     return text;
   }
 
+  // Tells Kuro the real date and time, taken from the phone.
+  String nowText() {
+    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    final n = DateTime.now();
+    final hh = n.hour.toString().padLeft(2, '0');
+    final mm = n.minute.toString().padLeft(2, '0');
+    return 'The current date and time is ${days[n.weekday - 1]}, ${months[n.month - 1]} ${n.day}, ${n.year}, $hh:$mm. Always trust this over what you remember.';
+  }
+
   // Used when Gemini does not answer: checks the internet and the key.
   Future<String> probe() async {
     var out = '';
@@ -603,7 +613,7 @@ class _BuddyState extends State<Buddy> {
     final body = jsonEncode({
       'system_instruction': {
         'parts': [
-          {'text': persona}
+          {'text': '$persona ${nowText()}'}
         ]
       },
       'contents': history,
