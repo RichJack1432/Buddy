@@ -26,9 +26,11 @@ jobs:
           python3 - <<'EOF'
           p='android/app/src/main/AndroidManifest.xml'
           s=open(p).read()
-          perms='<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>\n<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>\n'
+          names=['SYSTEM_ALERT_WINDOW','FOREGROUND_SERVICE','FOREGROUND_SERVICE_SPECIAL_USE','INTERNET','RECORD_AUDIO']
+          perms=''.join('<uses-permission android:name="android.permission.%s"/>' % n for n in names)
+          perms+='<queries><intent><action android:name="android.speech.RecognitionService"/></intent></queries>'
           s=s.replace('<application',perms+'<application',1)
-          svc='<service android:name="flutter.overlay.window.flutter_overlay_window.OverlayService" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="overlay"/></service>\n'
+          svc='<service android:name="flutter.overlay.window.flutter_overlay_window.OverlayService" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="overlay"/></service>'
           s=s.replace('</application>',svc+'</application>',1)
           open(p,'w').write(s)
           EOF
