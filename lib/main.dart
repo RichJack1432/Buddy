@@ -10,7 +10,7 @@ const double tileW = 196;
 const double tileH = 520;
 const int cols = 6;
 const int rows = 4;
-const int totalFrames = 23;
+const int totalFrames = 22;
 
 void main() {
   runApp(const MaterialApp(debugShowCheckedModeBanner: false, home: Launcher()));
