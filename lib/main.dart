@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 
@@ -14,6 +15,9 @@ const double tileH = 520;
 const int cols = 6;
 const int rows = 4;
 const int totalFrames = 22;
+
+// The frame he stands on when he stops walking.
+const int idleFrame = 6;
 
 // How long each frame stays on screen (milliseconds). Evens out the steps.
 const List<int> frameMs = [185, 242, 251, 111, 265, 231, 187, 128, 195, 287, 177, 322, 203, 129, 218, 280, 143, 233, 244, 146, 111, 111];
@@ -74,7 +78,10 @@ class Buddy extends StatefulWidget {
 }
 
 class _BuddyState extends State<Buddy> {
+  final Random rng = Random();
   int frame = 0;
+  bool walking = true;
+  bool breathe = false;
   double dir = 1;
   double x = 0;
   double y = 0;
@@ -85,6 +92,9 @@ class _BuddyState extends State<Buddy> {
   DateTime pausedUntil = DateTime.now();
   Timer? t;
   Timer? w;
+  Timer? modeTimer;
+  Timer? turnTimer;
+  Timer? breatheTimer;
   StreamSubscription? sub;
 
   @override
@@ -99,10 +109,11 @@ class _BuddyState extends State<Buddy> {
       await FlutterOverlayWindow.moveOverlay(OverlayPosition(x, y));
     });
     nextFrame();
+    scheduleMode();
     clock.start();
     w = Timer.periodic(const Duration(milliseconds: 40), (_) async {
       final now = clock.elapsedMilliseconds / 1000.0;
-      if (sw == 0 || DateTime.now().isBefore(pausedUntil)) {
+      if (sw == 0 || !walking || DateTime.now().isBefore(pausedUntil)) {
         last = now;
         return;
       }
@@ -133,13 +144,36 @@ class _BuddyState extends State<Buddy> {
         moving = false;
       }
     });
+    // Now and then he turns around while walking.
+    turnTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (walking && rng.nextInt(4) == 0) {
+        setState(() => dir = -dir);
+      }
+    });
+    // Small breathing movement while he stands.
+    breatheTimer = Timer.periodic(const Duration(milliseconds: 900), (_) {
+      if (!walking) setState(() => breathe = !breathe);
+    });
   }
 
   void nextFrame() {
     t = Timer(Duration(milliseconds: frameMs[frame]), () {
       if (!mounted) return;
-      setState(() => frame = (frame + 1) % totalFrames);
+      if (walking) setState(() => frame = (frame + 1) % totalFrames);
       nextFrame();
+    });
+  }
+
+  // Walk for a while, stand for a while, repeat.
+  void scheduleMode() {
+    final secs = walking ? 5 + rng.nextInt(8) : 2 + rng.nextInt(4);
+    modeTimer = Timer(Duration(seconds: secs), () {
+      if (!mounted) return;
+      setState(() {
+        walking = !walking;
+        if (walking && rng.nextBool()) dir = -dir;
+      });
+      scheduleMode();
     });
   }
 
@@ -147,21 +181,33 @@ class _BuddyState extends State<Buddy> {
   void dispose() {
     t?.cancel();
     w?.cancel();
+    modeTimer?.cancel();
+    turnTimer?.cancel();
+    breatheTimer?.cancel();
     sub?.cancel();
     super.dispose();
   }
 
-  Future<void> grabbed() async {
-    pausedUntil = DateTime.now().add(const Duration(seconds: 4));
-    await Future.delayed(const Duration(seconds: 4));
+  // Touch him and he stops and stands for a few seconds.
+  Future<void> touched() async {
+    modeTimer?.cancel();
+    pausedUntil = DateTime.now().add(const Duration(seconds: 5));
+    setState(() => walking = false);
+    modeTimer = Timer(const Duration(seconds: 5), () {
+      if (!mounted) return;
+      setState(() => walking = true);
+      scheduleMode();
+    });
+    await Future.delayed(const Duration(seconds: 5));
+    if (DateTime.now().isBefore(pausedUntil)) return;
     final pos = await FlutterOverlayWindow.getOverlayPosition();
     x = pos.x;
     y = pos.y;
   }
 
-  Widget kuroFrame() {
-    final col = frame % cols;
-    final row = frame ~/ cols;
+  Widget kuroFrame(int f) {
+    final col = f % cols;
+    final row = f ~/ cols;
     return SizedBox(
       width: tileW,
       height: tileH,
@@ -189,15 +235,23 @@ class _BuddyState extends State<Buddy> {
 
   @override
   Widget build(BuildContext context) {
+    final shown = walking ? frame : idleFrame;
     final flip = faceRight ? dir : -dir;
     return Listener(
-      onPointerDown: (_) => grabbed(),
+      onPointerDown: (_) => touched(),
+      onPointerUp: (_) => touched(),
       child: Material(
         color: Colors.transparent,
         child: Center(
           child: Transform.scale(
             scaleX: flip,
-            child: FittedBox(fit: BoxFit.contain, child: kuroFrame()),
+            child: AnimatedScale(
+              scale: (!walking && breathe) ? 1.02 : 1.0,
+              alignment: Alignment.bottomCenter,
+              duration: const Duration(milliseconds: 800),
+              curve: Curves.easeInOut,
+              child: FittedBox(fit: BoxFit.contain, child: kuroFrame(shown)),
+            ),
           ),
         ),
       ),
