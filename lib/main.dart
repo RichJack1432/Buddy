@@ -1,7 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 // If Kuro walks backwards, change this to false.
 const bool faceRight = true;
@@ -19,8 +24,12 @@ const int totalFrames = 22;
 // The frame he stands on when he stops walking.
 const int idleFrame = 6;
 
-// How long each frame stays on screen (milliseconds). Evens out the steps.
+// How long each frame stays on screen (milliseconds).
 const List<int> frameMs = [185, 242, 251, 111, 265, 231, 187, 128, 195, 287, 177, 322, 203, 129, 218, 280, 143, 233, 244, 146, 111, 111];
+
+// Kuro's brain.
+const String model = 'gemini-flash-latest';
+const String persona = 'You are Kuro, a small cartoon buddy in a black hoodie who lives on the phone screen of your owner. You have lightning powers and you come from New York. Reply in one or two short sentences, under 30 words, friendly with a little humor. Plain text only, no emojis, no markdown.';
 
 void main() {
   runApp(const MaterialApp(debugShowCheckedModeBanner: false, home: Launcher()));
@@ -31,18 +40,63 @@ void overlayMain() {
   runApp(const MaterialApp(debugShowCheckedModeBanner: false, home: Buddy()));
 }
 
-class Launcher extends StatelessWidget {
+class Launcher extends StatefulWidget {
   const Launcher({super.key});
+  @override
+  State<Launcher> createState() => _LauncherState();
+}
+
+class _LauncherState extends State<Launcher> {
+  final TextEditingController keyCtl = TextEditingController();
+  String status = '';
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final k = prefs.getString('key') ?? '';
+    if (mounted) setState(() => status = k.isEmpty ? 'No key saved yet' : 'Key saved');
+  }
+
+  Future<void> saveKey() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('key', keyCtl.text.trim());
+    keyCtl.clear();
+    if (mounted) setState(() => status = 'Key saved');
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(24),
           children: [
+            const SizedBox(height: 40),
+            TextField(
+              controller: keyCtl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Gemini key',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton(onPressed: saveKey, child: const Text('Save key')),
+            const SizedBox(height: 8),
+            Text(status, textAlign: TextAlign.center),
+            const SizedBox(height: 40),
             ElevatedButton(
               onPressed: () async {
                 final size = MediaQuery.of(context).size;
+                final prefs = await SharedPreferences.getInstance();
+                final key = prefs.getString('key') ?? '';
+                // This asks for the microphone permission the first time.
+                await SpeechToText().initialize();
                 final ok = await FlutterOverlayWindow.isPermissionGranted();
                 if (!ok) {
                   await FlutterOverlayWindow.requestPermission();
@@ -55,7 +109,7 @@ class Launcher extends StatelessWidget {
                   alignment: OverlayAlignment.centerLeft,
                 );
                 await Future.delayed(const Duration(milliseconds: 1000));
-                await FlutterOverlayWindow.shareData('${size.width},${size.height}');
+                await FlutterOverlayWindow.shareData('${size.width},${size.height},$key');
               },
               child: const Text('Start Kuro'),
             ),
@@ -79,6 +133,20 @@ class Buddy extends StatefulWidget {
 
 class _BuddyState extends State<Buddy> {
   final Random rng = Random();
+  final SpeechToText stt = SpeechToText();
+  final FlutterTts tts = FlutterTts();
+  final List<Map<String, dynamic>> history = [];
+  String apiKey = '';
+  String sttErr = '';
+  Completer<String>? sttDone;
+  String? bubble;
+  bool big = false;
+  bool talking = false;
+  DateTime downAt = DateTime.now();
+  OverlayPosition? downPos;
+  double ox = 0;
+  double oy = 0;
+
   int frame = 0;
   bool walking = true;
   bool breathe = false;
@@ -100,10 +168,13 @@ class _BuddyState extends State<Buddy> {
   @override
   void initState() {
     super.initState();
+    tts.awaitSpeakCompletion(true);
+    tts.setSpeechRate(0.5);
     sub = FlutterOverlayWindow.overlayListener.listen((d) async {
       final p = d.toString().split(',');
       sw = double.parse(p[0]);
       final sh = double.parse(p[1]);
+      if (p.length > 2) apiKey = p[2];
       x = 0;
       y = sh - 420;
       await FlutterOverlayWindow.moveOverlay(OverlayPosition(x, y));
@@ -144,13 +215,11 @@ class _BuddyState extends State<Buddy> {
         moving = false;
       }
     });
-    // Now and then he turns around while walking.
     turnTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (walking && rng.nextInt(4) == 0) {
         setState(() => dir = -dir);
       }
     });
-    // Small breathing movement while he stands.
     breatheTimer = Timer.periodic(const Duration(milliseconds: 900), (_) {
       if (!walking) setState(() => breathe = !breathe);
     });
@@ -164,7 +233,6 @@ class _BuddyState extends State<Buddy> {
     });
   }
 
-  // Walk for a while, stand for a while, repeat.
   void scheduleMode() {
     final secs = walking ? 5 + rng.nextInt(8) : 2 + rng.nextInt(4);
     modeTimer = Timer(Duration(seconds: secs), () {
@@ -185,24 +253,188 @@ class _BuddyState extends State<Buddy> {
     turnTimer?.cancel();
     breatheTimer?.cancel();
     sub?.cancel();
+    stt.cancel();
+    tts.stop();
     super.dispose();
   }
 
-  // Touch him and he stops and stands for a few seconds.
+  // Finger goes down: he stops and stands.
+  void down() {
+    downAt = DateTime.now();
+    downPos = null;
+    FlutterOverlayWindow.getOverlayPosition().then((p) => downPos = p);
+    touched();
+  }
+
+  // Finger goes up: a quick tap without moving means talk. Otherwise it was a drag.
+  Future<void> up() async {
+    final ms = DateTime.now().difference(downAt).inMilliseconds;
+    final p = await FlutterOverlayWindow.getOverlayPosition();
+    final d = downPos;
+    final moved = d == null ? 0.0 : (p.x - d.x).abs() + (p.y - d.y).abs();
+    if (!talking && ms < 700 && moved < 15) {
+      talk();
+    } else {
+      touched();
+    }
+  }
+
   Future<void> touched() async {
+    if (talking) return;
     modeTimer?.cancel();
     pausedUntil = DateTime.now().add(const Duration(seconds: 5));
     setState(() => walking = false);
     modeTimer = Timer(const Duration(seconds: 5), () {
-      if (!mounted) return;
+      if (!mounted || talking) return;
       setState(() => walking = true);
       scheduleMode();
     });
     await Future.delayed(const Duration(seconds: 5));
-    if (DateTime.now().isBefore(pausedUntil)) return;
+    if (talking || DateTime.now().isBefore(pausedUntil)) return;
     final pos = await FlutterOverlayWindow.getOverlayPosition();
     x = pos.x;
     y = pos.y;
+  }
+
+  // Make the window bigger so the speech bubble fits above him.
+  Future<void> expand() async {
+    ox = x;
+    oy = y;
+    final nx = (x - 55).clamp(0.0, max(0.0, sw - 260)).toDouble();
+    final ny = max(0.0, y - 170);
+    await FlutterOverlayWindow.moveOverlay(OverlayPosition(nx, ny));
+    await FlutterOverlayWindow.resizeOverlay(260, 470, true);
+    setState(() => big = true);
+  }
+
+  Future<void> collapse() async {
+    setState(() {
+      bubble = null;
+      big = false;
+    });
+    await FlutterOverlayWindow.resizeOverlay(150, 300, true);
+    await FlutterOverlayWindow.moveOverlay(OverlayPosition(ox, oy));
+    x = ox;
+    y = oy;
+  }
+
+  Future<void> talk() async {
+    if (talking) return;
+    talking = true;
+    modeTimer?.cancel();
+    pausedUntil = DateTime.now().add(const Duration(minutes: 5));
+    setState(() => walking = false);
+    try {
+      await expand();
+      if (apiKey.isEmpty) {
+        setState(() => bubble = 'I need my Gemini key. Add it in the Buddy app.');
+        await Future.delayed(const Duration(seconds: 4));
+      } else {
+        setState(() => bubble = 'Listening...');
+        final heard = await listenOnce();
+        if (heard.isEmpty) {
+          setState(() => bubble = 'I did not catch that.');
+          await Future.delayed(const Duration(seconds: 2));
+        } else {
+          setState(() => bubble = '...');
+          final reply = await askGemini(heard);
+          setState(() => bubble = reply);
+          await tts.speak(reply);
+          await Future.delayed(const Duration(seconds: 3));
+        }
+      }
+    } catch (e) {
+      var msg = e.toString();
+      if (msg.length > 110) msg = msg.substring(0, 110);
+      if (mounted) setState(() => bubble = 'Oops: $msg');
+      await Future.delayed(const Duration(seconds: 6));
+    } finally {
+      await collapse();
+      talking = false;
+      pausedUntil = DateTime.now();
+      if (mounted) setState(() => walking = true);
+      scheduleMode();
+    }
+  }
+
+  Future<String> listenOnce() async {
+    sttErr = '';
+    final c = Completer<String>();
+    sttDone = c;
+    final ok = await stt.initialize(onError: (e) {
+      sttErr = e.errorMsg;
+      final d = sttDone;
+      if (d != null && !d.isCompleted) d.complete('');
+    });
+    if (!ok) throw 'microphone not ready $sttErr';
+    stt.listen(
+      onResult: (r) {
+        if (r.finalResult) {
+          if (!c.isCompleted) c.complete(r.recognizedWords);
+        } else if (mounted) {
+          setState(() => bubble = r.recognizedWords);
+        }
+      },
+      listenFor: const Duration(seconds: 10),
+      pauseFor: const Duration(seconds: 2),
+    );
+    final text = await c.future.timeout(const Duration(seconds: 14), onTimeout: () => '');
+    await stt.stop();
+    if (text.isEmpty && sttErr.isNotEmpty && sttErr != 'error_no_match' && sttErr != 'error_speech_timeout') {
+      throw 'microphone $sttErr';
+    }
+    return text;
+  }
+
+  Future<String> askGemini(String text) async {
+    history.add({
+      'role': 'user',
+      'parts': [
+        {'text': text}
+      ]
+    });
+    while (history.length > 8) {
+      history.removeAt(0);
+    }
+    while (history.isNotEmpty && history.first['role'] != 'user') {
+      history.removeAt(0);
+    }
+    final body = jsonEncode({
+      'system_instruction': {
+        'parts': [
+          {'text': persona}
+        ]
+      },
+      'contents': history,
+    });
+    final uri = Uri.parse('https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey');
+    try {
+      for (var i = 0; i < 3; i++) {
+        final r = await http
+            .post(uri, headers: {'Content-Type': 'application/json'}, body: body)
+            .timeout(const Duration(seconds: 20));
+        if (r.statusCode == 200) {
+          final j = jsonDecode(r.body);
+          final reply = (j['candidates'][0]['content']['parts'][0]['text'] as String).trim();
+          history.add({
+            'role': 'model',
+            'parts': [
+              {'text': reply}
+            ]
+          });
+          return reply;
+        }
+        if (r.statusCode == 503 || r.statusCode == 429) {
+          await Future.delayed(const Duration(seconds: 2));
+          continue;
+        }
+        throw 'Gemini error ${r.statusCode}';
+      }
+      throw 'Gemini is busy, try again';
+    } catch (e) {
+      if (history.isNotEmpty && history.last['role'] == 'user') history.removeLast();
+      rethrow;
+    }
   }
 
   Widget kuroFrame(int f) {
@@ -233,27 +465,56 @@ class _BuddyState extends State<Buddy> {
     );
   }
 
+  Widget bubbleWidget() {
+    final b = bubble;
+    if (b == null) return const SizedBox.shrink();
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 240),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.black87, width: 2),
+      ),
+      child: Text(
+        b,
+        maxLines: 7,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(color: Colors.black, fontSize: 14),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final shown = walking ? frame : idleFrame;
     final flip = faceRight ? dir : -dir;
+    final kuro = Transform.scale(
+      scaleX: flip,
+      child: AnimatedScale(
+        scale: (!walking && breathe) ? 1.02 : 1.0,
+        alignment: Alignment.bottomCenter,
+        duration: const Duration(milliseconds: 800),
+        curve: Curves.easeInOut,
+        child: FittedBox(fit: BoxFit.contain, child: kuroFrame(shown)),
+      ),
+    );
     return Listener(
-      onPointerDown: (_) => touched(),
-      onPointerUp: (_) => touched(),
+      onPointerDown: (_) => down(),
+      onPointerUp: (_) => up(),
       child: Material(
         color: Colors.transparent,
-        child: Center(
-          child: Transform.scale(
-            scaleX: flip,
-            child: AnimatedScale(
-              scale: (!walking && breathe) ? 1.02 : 1.0,
-              alignment: Alignment.bottomCenter,
-              duration: const Duration(milliseconds: 800),
-              curve: Curves.easeInOut,
-              child: FittedBox(fit: BoxFit.contain, child: kuroFrame(shown)),
-            ),
-          ),
-        ),
+        child: big
+            ? Column(
+                children: [
+                  SizedBox(
+                    height: 170,
+                    child: Align(alignment: Alignment.bottomCenter, child: bubbleWidget()),
+                  ),
+                  Expanded(child: Center(child: kuro)),
+                ],
+              )
+            : Center(child: kuro),
       ),
     );
   }
