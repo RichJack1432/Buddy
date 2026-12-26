@@ -30,7 +30,10 @@ const List<int> frameMs = [185, 242, 251, 111, 265, 231, 187, 128, 195, 287, 177
 // Kuro's brain. The lite model is fast. The other one is the backup.
 const String model = 'gemini-flash-lite-latest';
 const String fallbackModel = 'gemini-flash-latest';
-const String persona = 'You are Kuro, a small cartoon buddy in a black hoodie who lives on the phone screen of your owner. You have lightning powers and you come from New York. Reply in one or two short sentences, under 30 words, friendly with a little humor. Plain text only, no emojis, no markdown.';
+const String persona = 'You are Kuro, a friendly, upbeat teenager in a black hoodie who lives on the phone screen of your owner and is their buddy. You have lightning powers and you come from New York. Talk like a chill teen, casual and warm, with a little humor. Always be kind and respectful, never rude or insulting. Reply in one or two short sentences, under 30 words. Plain text only, no emojis, no markdown.';
+
+// Words that wake him up in hands-free mode (speech recognition spells names in odd ways).
+const List<String> wakeNames = ['kuro', 'curo', 'kiro', 'kyro', 'cairo', 'curio', 'cuero', 'guro', 'coro'];
 
 void main() {
   runApp(const MaterialApp(debugShowCheckedModeBanner: false, home: Launcher()));
@@ -52,7 +55,9 @@ class _LauncherState extends State<Launcher> {
   final FlutterTts tts = FlutterTts();
   List<Map<String, String>> voices = [];
   int vi = -1;
-  double pitch = 0.9;
+  double pitch = 1.2;
+  double rate = 0.5;
+  bool hands = false;
   String status = '';
   String voiceLabel = 'Default voice';
 
@@ -65,7 +70,9 @@ class _LauncherState extends State<Launcher> {
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     final k = prefs.getString('key') ?? '';
-    pitch = prefs.getDouble('pitch') ?? 0.9;
+    pitch = prefs.getDouble('pitch') ?? 1.2;
+    rate = prefs.getDouble('rate') ?? 0.5;
+    hands = prefs.getBool('hands') ?? false;
     final saved = prefs.getString('voiceName') ?? '';
     try {
       final raw = await tts.getVoices;
@@ -97,6 +104,12 @@ class _LauncherState extends State<Launcher> {
     if (mounted) setState(() => status = 'Key saved');
   }
 
+  Future<void> sample(String line) async {
+    await tts.setPitch(pitch);
+    await tts.setSpeechRate(rate);
+    await tts.speak(line);
+  }
+
   Future<void> nextVoice() async {
     if (voices.isEmpty) {
       setState(() => voiceLabel = 'No voices found');
@@ -105,12 +118,11 @@ class _LauncherState extends State<Launcher> {
     vi = (vi + 1) % voices.length;
     final v = voices[vi];
     await tts.setVoice(v);
-    await tts.setPitch(pitch);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('voiceName', v['name']!);
     await prefs.setString('voiceLocale', v['locale']!);
     if (mounted) setState(() => voiceLabel = '${vi + 1} of ${voices.length}: ${v['name']}');
-    await tts.speak('Hey, I am Kuro. How do I sound?');
+    await sample('Hey, I am Kuro. How do I sound?');
   }
 
   @override
@@ -138,22 +150,46 @@ class _LauncherState extends State<Launcher> {
             const SizedBox(height: 8),
             ElevatedButton(onPressed: nextVoice, child: const Text('Next voice')),
             const SizedBox(height: 8),
-            const Text('Pitch (lower is deeper)', textAlign: TextAlign.center),
+            const Text('Pitch (higher sounds younger)', textAlign: TextAlign.center),
             Slider(
               value: pitch,
               min: 0.5,
-              max: 1.5,
-              divisions: 10,
+              max: 2.0,
+              divisions: 15,
               label: pitch.toStringAsFixed(1),
               onChanged: (v) => setState(() => pitch = v),
               onChangeEnd: (v) async {
                 final prefs = await SharedPreferences.getInstance();
                 await prefs.setDouble('pitch', v);
-                await tts.setPitch(v);
-                await tts.speak('Testing my voice.');
+                await sample('Testing my voice.');
               },
             ),
-            const SizedBox(height: 24),
+            const Text('Speed', textAlign: TextAlign.center),
+            Slider(
+              value: rate,
+              min: 0.3,
+              max: 0.8,
+              divisions: 10,
+              label: rate.toStringAsFixed(2),
+              onChanged: (v) => setState(() => rate = v),
+              onChangeEnd: (v) async {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setDouble('rate', v);
+                await sample('Testing my speed.');
+              },
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              title: const Text('Hands-free: say Kuro'),
+              subtitle: const Text('He listens all the time. Uses battery and data.'),
+              value: hands,
+              onChanged: (v) async {
+                setState(() => hands = v);
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setBool('hands', v);
+              },
+            ),
+            const SizedBox(height: 16),
             ElevatedButton(
               onPressed: () async {
                 final size = MediaQuery.of(context).size;
@@ -175,7 +211,7 @@ class _LauncherState extends State<Launcher> {
                   alignment: OverlayAlignment.centerLeft,
                 );
                 await Future.delayed(const Duration(milliseconds: 1000));
-                await FlutterOverlayWindow.shareData('${size.width},${size.height},$key,$vName,$vLoc,$pitch');
+                await FlutterOverlayWindow.shareData('${size.width},${size.height},$key,$vName,$vLoc,$pitch,${hands ? 1 : 0},$rate');
               },
               child: const Text('Start Kuro'),
             ),
@@ -205,6 +241,9 @@ class _BuddyState extends State<Buddy> {
   String apiKey = '';
   String sttErr = '';
   Completer<String>? sttDone;
+  int sess = 0;
+  bool handsFree = false;
+  bool looping = false;
   String? bubble;
   bool big = false;
   bool talking = false;
@@ -243,6 +282,11 @@ class _BuddyState extends State<Buddy> {
       if (p.length > 5) {
         if (p[3].isNotEmpty) tts.setVoice({'name': p[3], 'locale': p[4]});
         tts.setPitch(double.tryParse(p[5]) ?? 1.0);
+      }
+      if (p.length > 7) tts.setSpeechRate(double.tryParse(p[7]) ?? 0.5);
+      if (p.length > 6) {
+        handsFree = p[6] == '1';
+        if (handsFree) hearLoop();
       }
       x = 0;
       y = sh - 420;
@@ -316,6 +360,7 @@ class _BuddyState extends State<Buddy> {
 
   @override
   void dispose() {
+    handsFree = false;
     t?.cancel();
     w?.cancel();
     modeTimer?.cancel();
@@ -387,9 +432,15 @@ class _BuddyState extends State<Buddy> {
     y = oy;
   }
 
-  Future<void> talk() async {
+  // preheard: words already heard in hands-free mode, so he does not listen again.
+  Future<void> talk({String? preheard}) async {
     if (talking) return;
     talking = true;
+    final d0 = sttDone;
+    if (d0 != null && !d0.isCompleted) d0.complete('');
+    try {
+      await stt.cancel();
+    } catch (_) {}
     modeTimer?.cancel();
     pausedUntil = DateTime.now().add(const Duration(minutes: 5));
     setState(() => walking = false);
@@ -399,8 +450,14 @@ class _BuddyState extends State<Buddy> {
         setState(() => bubble = 'I need my Gemini key. Add it in the Buddy app.');
         await Future.delayed(const Duration(seconds: 4));
       } else {
-        setState(() => bubble = 'Listening...');
-        final heard = await listenOnce();
+        String heard;
+        if (preheard != null) {
+          heard = preheard;
+          setState(() => bubble = heard);
+        } else {
+          setState(() => bubble = 'Listening...');
+          heard = await listenOnce();
+        }
         if (heard.isEmpty) {
           setState(() => bubble = 'I did not catch that.');
           await Future.delayed(const Duration(seconds: 2));
@@ -436,7 +493,52 @@ class _BuddyState extends State<Buddy> {
     }
   }
 
-  Future<String> listenOnce() async {
+  // Hands-free: listen over and over, and wake up when he hears his name.
+  Future<void> hearLoop() async {
+    if (looping) return;
+    looping = true;
+    while (mounted && handsFree) {
+      if (talking || sw == 0) {
+        await Future.delayed(const Duration(milliseconds: 600));
+        continue;
+      }
+      String heard = '';
+      try {
+        heard = await listenOnce(show: false);
+      } catch (_) {
+        await Future.delayed(const Duration(seconds: 2));
+      }
+      if (!mounted || !handsFree) break;
+      if (talking) continue;
+      final q = afterWake(heard);
+      if (q != null) {
+        await talk(preheard: q.isEmpty ? null : q);
+        await Future.delayed(const Duration(seconds: 1));
+      }
+      await Future.delayed(const Duration(milliseconds: 400));
+    }
+    looping = false;
+  }
+
+  // Returns null if his name was not said. Otherwise the words after his name (maybe empty).
+  String? afterWake(String heard) {
+    final h = heard.toLowerCase();
+    var best = -1;
+    var len = 0;
+    for (final n in wakeNames) {
+      final i = h.indexOf(n);
+      if (i >= 0 && (best < 0 || i < best)) {
+        best = i;
+        len = n.length;
+      }
+    }
+    if (best < 0) return null;
+    final rest = h.substring(best + len).replaceAll(RegExp(r'^[ ,.!?]+'), '').trim();
+    return rest.length >= 3 ? rest : '';
+  }
+
+  Future<String> listenOnce({bool show = true}) async {
+    final my = ++sess;
     sttErr = '';
     final c = Completer<String>();
     sttDone = c;
@@ -450,7 +552,7 @@ class _BuddyState extends State<Buddy> {
       onResult: (r) {
         if (r.finalResult) {
           if (!c.isCompleted) c.complete(r.recognizedWords);
-        } else if (mounted) {
+        } else if (show && mounted) {
           setState(() => bubble = r.recognizedWords);
         }
       },
@@ -458,7 +560,7 @@ class _BuddyState extends State<Buddy> {
       pauseFor: const Duration(seconds: 2),
     );
     final text = await c.future.timeout(const Duration(seconds: 14), onTimeout: () => '');
-    await stt.stop();
+    if (sess == my) await stt.stop();
     if (text.isEmpty && sttErr.isNotEmpty && sttErr != 'error_no_match' && sttErr != 'error_speech_timeout') {
       throw 'microphone $sttErr';
     }
