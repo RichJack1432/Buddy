@@ -49,7 +49,12 @@ class Launcher extends StatefulWidget {
 
 class _LauncherState extends State<Launcher> {
   final TextEditingController keyCtl = TextEditingController();
+  final FlutterTts tts = FlutterTts();
+  List<Map<String, String>> voices = [];
+  int vi = -1;
+  double pitch = 0.9;
   String status = '';
+  String voiceLabel = 'Default voice';
 
   @override
   void initState() {
@@ -60,7 +65,29 @@ class _LauncherState extends State<Launcher> {
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     final k = prefs.getString('key') ?? '';
-    if (mounted) setState(() => status = k.isEmpty ? 'No key saved yet' : 'Key saved');
+    pitch = prefs.getDouble('pitch') ?? 0.9;
+    final saved = prefs.getString('voiceName') ?? '';
+    try {
+      final raw = await tts.getVoices;
+      if (raw is List) {
+        for (final v in raw) {
+          final m = Map<String, dynamic>.from(v as Map);
+          final loc = (m['locale'] ?? '').toString();
+          final name = (m['name'] ?? '').toString();
+          if (loc.toLowerCase().startsWith('en') && name.isNotEmpty) {
+            voices.add({'name': name, 'locale': loc});
+          }
+        }
+        voices.sort((a, b) => a['name']!.compareTo(b['name']!));
+      }
+    } catch (_) {}
+    vi = voices.indexWhere((v) => v['name'] == saved);
+    if (mounted) {
+      setState(() {
+        status = k.isEmpty ? 'No key saved yet' : 'Key saved';
+        voiceLabel = vi >= 0 ? voices[vi]['name']! : 'Default voice';
+      });
+    }
   }
 
   Future<void> saveKey() async {
@@ -68,6 +95,22 @@ class _LauncherState extends State<Launcher> {
     await prefs.setString('key', keyCtl.text.trim());
     keyCtl.clear();
     if (mounted) setState(() => status = 'Key saved');
+  }
+
+  Future<void> nextVoice() async {
+    if (voices.isEmpty) {
+      setState(() => voiceLabel = 'No voices found');
+      return;
+    }
+    vi = (vi + 1) % voices.length;
+    final v = voices[vi];
+    await tts.setVoice(v);
+    await tts.setPitch(pitch);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('voiceName', v['name']!);
+    await prefs.setString('voiceLocale', v['locale']!);
+    if (mounted) setState(() => voiceLabel = '${vi + 1} of ${voices.length}: ${v['name']}');
+    await tts.speak('Hey, I am Kuro. How do I sound?');
   }
 
   @override
@@ -90,12 +133,34 @@ class _LauncherState extends State<Launcher> {
             ElevatedButton(onPressed: saveKey, child: const Text('Save key')),
             const SizedBox(height: 8),
             Text(status, textAlign: TextAlign.center),
-            const SizedBox(height: 40),
+            const SizedBox(height: 24),
+            Text(voiceLabel, textAlign: TextAlign.center),
+            const SizedBox(height: 8),
+            ElevatedButton(onPressed: nextVoice, child: const Text('Next voice')),
+            const SizedBox(height: 8),
+            const Text('Pitch (lower is deeper)', textAlign: TextAlign.center),
+            Slider(
+              value: pitch,
+              min: 0.5,
+              max: 1.5,
+              divisions: 10,
+              label: pitch.toStringAsFixed(1),
+              onChanged: (v) => setState(() => pitch = v),
+              onChangeEnd: (v) async {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setDouble('pitch', v);
+                await tts.setPitch(v);
+                await tts.speak('Testing my voice.');
+              },
+            ),
+            const SizedBox(height: 24),
             ElevatedButton(
               onPressed: () async {
                 final size = MediaQuery.of(context).size;
                 final prefs = await SharedPreferences.getInstance();
                 final key = prefs.getString('key') ?? '';
+                final vName = prefs.getString('voiceName') ?? '';
+                final vLoc = prefs.getString('voiceLocale') ?? '';
                 // This asks for the microphone permission the first time.
                 await SpeechToText().initialize();
                 final ok = await FlutterOverlayWindow.isPermissionGranted();
@@ -110,7 +175,7 @@ class _LauncherState extends State<Launcher> {
                   alignment: OverlayAlignment.centerLeft,
                 );
                 await Future.delayed(const Duration(milliseconds: 1000));
-                await FlutterOverlayWindow.shareData('${size.width},${size.height},$key');
+                await FlutterOverlayWindow.shareData('${size.width},${size.height},$key,$vName,$vLoc,$pitch');
               },
               child: const Text('Start Kuro'),
             ),
@@ -169,13 +234,16 @@ class _BuddyState extends State<Buddy> {
   @override
   void initState() {
     super.initState();
-    tts.awaitSpeakCompletion(true);
     tts.setSpeechRate(0.5);
     sub = FlutterOverlayWindow.overlayListener.listen((d) async {
       final p = d.toString().split(',');
       sw = double.parse(p[0]);
       final sh = double.parse(p[1]);
       if (p.length > 2) apiKey = p[2];
+      if (p.length > 5) {
+        if (p[3].isNotEmpty) tts.setVoice({'name': p[3], 'locale': p[4]});
+        tts.setPitch(double.tryParse(p[5]) ?? 1.0);
+      }
       x = 0;
       y = sh - 420;
       await FlutterOverlayWindow.moveOverlay(OverlayPosition(x, y));
@@ -340,7 +408,14 @@ class _BuddyState extends State<Buddy> {
           setState(() => bubble = '...');
           final reply = await askGemini(heard);
           setState(() => bubble = reply);
-          await tts.speak(reply);
+          // Never wait forever for the voice to finish.
+          await tts.speak(reply).timeout(
+            Duration(seconds: 6 + reply.length ~/ 7),
+            onTimeout: () {
+              tts.stop();
+              return null;
+            },
+          );
           await Future.delayed(const Duration(seconds: 3));
         }
       }
@@ -351,7 +426,9 @@ class _BuddyState extends State<Buddy> {
       if (mounted) setState(() => bubble = 'Oops: $msg');
       await Future.delayed(const Duration(seconds: 7));
     } finally {
-      await collapse();
+      try {
+        await collapse();
+      } catch (_) {}
       talking = false;
       pausedUntil = DateTime.now();
       if (mounted) setState(() => walking = true);
