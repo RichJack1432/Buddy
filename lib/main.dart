@@ -345,6 +345,7 @@ class _BuddyState extends State<Buddy> {
       }
     } catch (e) {
       var msg = e.toString();
+      if (e is TimeoutException) msg = 'Gemini did not answer. ${await probe()}';
       if (msg.length > 110) msg = msg.substring(0, 110);
       if (mounted) setState(() => bubble = 'Oops: $msg');
       await Future.delayed(const Duration(seconds: 6));
@@ -386,6 +387,15 @@ class _BuddyState extends State<Buddy> {
     return text;
   }
 
+  Future<String> probe() async {
+    try {
+      final r = await http.get(Uri.parse('https://www.google.com')).timeout(const Duration(seconds: 8));
+      return 'Internet works (${r.statusCode}), Gemini is slow.';
+    } catch (e) {
+      return 'No internet from Kuro.';
+    }
+  }
+
   Future<String> askGemini(String text) async {
     history.add({
       'role': 'user',
@@ -412,7 +422,7 @@ class _BuddyState extends State<Buddy> {
       for (var i = 0; i < 3; i++) {
         final r = await http
             .post(uri, headers: {'Content-Type': 'application/json'}, body: body)
-            .timeout(const Duration(seconds: 20));
+            .timeout(const Duration(seconds: 30));
         if (r.statusCode == 200) {
           final j = jsonDecode(r.body);
           final reply = (j['candidates'][0]['content']['parts'][0]['text'] as String).trim();
@@ -428,7 +438,7 @@ class _BuddyState extends State<Buddy> {
           await Future.delayed(const Duration(seconds: 2));
           continue;
         }
-        throw 'Gemini error ${r.statusCode}';
+        throw 'Gemini error ${r.statusCode} ${r.body.substring(0, min(60, r.body.length))}';
       }
       throw 'Gemini is busy, try again';
     } catch (e) {
