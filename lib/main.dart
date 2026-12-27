@@ -444,6 +444,7 @@ class _BuddyState extends State<Buddy> {
     } catch (_) {}
     modeTimer?.cancel();
     pausedUntil = DateTime.now().add(const Duration(minutes: 5));
+    await Future.delayed(const Duration(milliseconds: 600));
     setState(() => walking = false);
     try {
       await expand();
@@ -516,7 +517,7 @@ class _BuddyState extends State<Buddy> {
         await talk(preheard: q.isEmpty ? null : q);
         await Future.delayed(const Duration(seconds: 1));
       }
-      await Future.delayed(const Duration(milliseconds: 400));
+      await Future.delayed(const Duration(milliseconds: 1200));
     }
     looping = false;
   }
@@ -539,7 +540,28 @@ class _BuddyState extends State<Buddy> {
   }
 
   Future<String> listenOnce({bool show = true}) async {
+    try {
+      return await listenOnceRaw(show: show);
+    } catch (e) {
+      final s = e.toString();
+      if (s.contains('error_client') || s.contains('error_busy')) {
+        // The listener was still busy. Give it a second and try once more.
+        try {
+          await stt.cancel();
+        } catch (_) {}
+        await Future.delayed(const Duration(milliseconds: 1000));
+        return await listenOnceRaw(show: show);
+      }
+      rethrow;
+    }
+  }
+
+  Future<String> listenOnceRaw({bool show = true}) async {
     final my = ++sess;
+    try {
+      await stt.cancel();
+    } catch (_) {}
+    await Future.delayed(const Duration(milliseconds: 250));
     sttErr = '';
     final c = Completer<String>();
     sttDone = c;
