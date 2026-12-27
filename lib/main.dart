@@ -30,10 +30,10 @@ const List<int> frameMs = [185, 242, 251, 111, 265, 231, 187, 128, 195, 287, 177
 // Kuro's brain. The lite model is fast. The other one is the backup.
 const String model = 'gemini-flash-lite-latest';
 const String fallbackModel = 'gemini-flash-latest';
-const String persona = 'You are Kuro, a friendly, upbeat teenager in a black hoodie who lives on the phone screen of your owner and is their buddy. You have lightning powers and you come from New York. Talk like a chill teen, casual and warm, with a little humor. Always be kind and respectful, never rude or insulting. Reply in one or two short sentences, under 30 words. Plain text only, no emojis, no markdown.';
+const String persona = 'You are Ethan, a friendly, upbeat teenager in a black hoodie who lives on the phone screen of your owner and is their buddy. You have lightning powers and you come from New York. Talk like a chill teen, casual and warm, with a little humor. Always be kind and respectful, never rude or insulting. Reply in one or two short sentences, under 30 words. Plain text only, no emojis, no markdown.';
 
 // Words that wake him up in hands-free mode (speech recognition spells names in odd ways).
-const List<String> wakeNames = ['kuro', 'curo', 'kiro', 'kyro', 'cairo', 'curio', 'cuero', 'guro', 'coro'];
+const List<String> wakeNames = ['ethan', 'ethen', 'ethin', 'eithan', 'ethon', 'e than', 'ee than'];
 
 void main() {
   runApp(const MaterialApp(debugShowCheckedModeBanner: false, home: Launcher()));
@@ -122,7 +122,7 @@ class _LauncherState extends State<Launcher> {
     await prefs.setString('voiceName', v['name']!);
     await prefs.setString('voiceLocale', v['locale']!);
     if (mounted) setState(() => voiceLabel = '${vi + 1} of ${voices.length}: ${v['name']}');
-    await sample('Hey, I am Kuro. How do I sound?');
+    await sample('Hey, I am Ethan. How do I sound?');
   }
 
   @override
@@ -180,7 +180,7 @@ class _LauncherState extends State<Launcher> {
             ),
             const SizedBox(height: 8),
             SwitchListTile(
-              title: const Text('Hands-free: say Kuro'),
+              title: const Text('Hands-free: say Ethan'),
               subtitle: const Text('He listens all the time. Uses battery and data.'),
               value: hands,
               onChanged: (v) async {
@@ -213,12 +213,12 @@ class _LauncherState extends State<Launcher> {
                 await Future.delayed(const Duration(milliseconds: 1000));
                 await FlutterOverlayWindow.shareData('${size.width},${size.height},$key,$vName,$vLoc,$pitch,${hands ? 1 : 0},$rate');
               },
-              child: const Text('Start Kuro'),
+              child: const Text('Start Ethan'),
             ),
             const SizedBox(height: 16),
             ElevatedButton(
               onPressed: () => FlutterOverlayWindow.closeOverlay(),
-              child: const Text('Stop Kuro'),
+              child: const Text('Stop Ethan'),
             ),
           ],
         ),
