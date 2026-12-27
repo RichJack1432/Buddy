@@ -239,6 +239,7 @@ class _BuddyState extends State<Buddy> {
   final FlutterTts tts = FlutterTts();
   final List<Map<String, dynamic>> history = [];
   final List<Map<String, String>> chat = [];
+  String? groqModel;
   String apiKey = '';
   String sttErr = '';
   Completer<String>? sttDone;
@@ -621,14 +622,44 @@ class _BuddyState extends State<Buddy> {
     return out;
   }
 
+  // Asks Groq which chat models are available right now and picks a fast one.
+  Future<String> pickGroqModel() async {
+    final r = await http
+        .get(Uri.parse('https://api.groq.com/openai/v1/models'), headers: {'Authorization': 'Bearer $apiKey'})
+        .timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) {
+      throw 'Groq models ${r.statusCode} ${r.body.substring(0, min(60, r.body.length))}';
+    }
+    final data = jsonDecode(r.body)['data'] as List;
+    final ids = data.map((m) => m['id'].toString()).where((id) {
+      final s = id.toLowerCase();
+      return !(s.contains('whisper') ||
+          s.contains('guard') ||
+          s.contains('tts') ||
+          s.contains('playai') ||
+          s.contains('orpheus') ||
+          s.contains('embed') ||
+          s.contains('compound') ||
+          s.contains('safeguard'));
+    }).toList();
+    if (ids.isEmpty) throw 'Groq has no chat models for this key';
+    for (final want in ['8b-instant', 'llama-3.3', 'llama-4', 'gpt-oss-20b', 'gpt-oss', 'qwen', 'kimi', 'llama']) {
+      for (final id in ids) {
+        if (id.toLowerCase().contains(want)) return id;
+      }
+    }
+    return ids.first;
+  }
+
   // Groq keys start with gsk_ and use this path. Anything else goes to Gemini.
   Future<String> askGroq(String text) async {
+    groqModel ??= await pickGroqModel();
     chat.add({'role': 'user', 'content': text});
     while (chat.length > 8) {
       chat.removeAt(0);
     }
     final body = jsonEncode({
-      'model': 'llama-3.3-70b-versatile',
+      'model': groqModel,
       'max_tokens': 120,
       'messages': [
         {'role': 'system', 'content': '$persona ${nowText()}'},
@@ -644,10 +675,11 @@ class _BuddyState extends State<Buddy> {
           )
           .timeout(const Duration(seconds: 20));
       if (r.statusCode != 200) {
+        if (r.statusCode == 404 || r.statusCode == 400) groqModel = null;
         throw 'Groq error ${r.statusCode} ${r.body.substring(0, min(60, r.body.length))}';
       }
       final j = jsonDecode(r.body);
-      final reply = (j['choices'][0]['message']['content'] as String).trim();
+      final reply = (j['choices'][0]['message']['content'] as String).replaceAll(RegExp(r'<think>[\s\S]*?</think>'), '').trim();
       chat.add({'role': 'assistant', 'content': reply});
       return reply;
     } catch (e) {
