@@ -137,7 +137,7 @@ class _LauncherState extends State<Launcher> {
               controller: keyCtl,
               obscureText: true,
               decoration: const InputDecoration(
-                labelText: 'Gemini key',
+                labelText: 'AI key (Groq or Gemini)',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -238,6 +238,7 @@ class _BuddyState extends State<Buddy> {
   final SpeechToText stt = SpeechToText();
   final FlutterTts tts = FlutterTts();
   final List<Map<String, dynamic>> history = [];
+  final List<Map<String, String>> chat = [];
   String apiKey = '';
   String sttErr = '';
   Completer<String>? sttDone;
@@ -620,7 +621,43 @@ class _BuddyState extends State<Buddy> {
     return out;
   }
 
+  // Groq keys start with gsk_ and use this path. Anything else goes to Gemini.
+  Future<String> askGroq(String text) async {
+    chat.add({'role': 'user', 'content': text});
+    while (chat.length > 8) {
+      chat.removeAt(0);
+    }
+    final body = jsonEncode({
+      'model': 'llama-3.3-70b-versatile',
+      'max_tokens': 120,
+      'messages': [
+        {'role': 'system', 'content': '$persona ${nowText()}'},
+        ...chat,
+      ],
+    });
+    try {
+      final r = await http
+          .post(
+            Uri.parse('https://api.groq.com/openai/v1/chat/completions'),
+            headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer $apiKey'},
+            body: body,
+          )
+          .timeout(const Duration(seconds: 20));
+      if (r.statusCode != 200) {
+        throw 'Groq error ${r.statusCode} ${r.body.substring(0, min(60, r.body.length))}';
+      }
+      final j = jsonDecode(r.body);
+      final reply = (j['choices'][0]['message']['content'] as String).trim();
+      chat.add({'role': 'assistant', 'content': reply});
+      return reply;
+    } catch (e) {
+      if (chat.isNotEmpty && chat.last['role'] == 'user') chat.removeLast();
+      rethrow;
+    }
+  }
+
   Future<String> askGemini(String text) async {
+    if (apiKey.startsWith('gsk_')) return askGroq(text);
     history.add({
       'role': 'user',
       'parts': [
