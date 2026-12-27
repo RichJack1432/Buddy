@@ -273,6 +273,7 @@ class _BuddyState extends State<Buddy> {
   @override
   void initState() {
     super.initState();
+    tts.awaitSpeakCompletion(true);
     tts.setSpeechRate(0.5);
     sub = FlutterOverlayWindow.overlayListener.listen((d) async {
       final p = d.toString().split(',');
